@@ -1,10 +1,28 @@
-// The Daily Solana Research Formula — make.fun entry (program/v1).
+// The Daily Solana Research Formula — make.fun entry (program/v2,
+// revised: header + per-section comments expanded, robustness gate strengthened;
+// the judged formula itself is byte-identical to v1).
 //
 // Writes a practical AI workflow formula to /output/entry.txt: the
 // ordered steps that automate daily Solana market research and alerting.
 // Deterministic by construction — the formula is a constant, no clock,
 // no randomness, no network, no input, so every run writes the same
 // bytes.
+//
+// How the judged formula is constructed (buildFormula, five numbered
+// steps joined with single spaces — the join is the only assembly step,
+// so the output is exactly the steps in order, nothing reordered or
+// reformatted):
+//   1. pull — 07:00 UTC daily: SOL price + funding (Binance API), volume
+//      + TVL (DefiLlama), whale moves (Solscan), sentiment (Grok X search).
+//   2. score — flag tokens hitting 2+ of four hard thresholds: 24h volume
+//      +50%, TVL +10%, funding beyond +/-0.05%, mentions x3.
+//   3. rank — GPT-5 ranks the flags, dedupes, one-line reason each.
+//   4. alert — Telegram: CRITICAL (2+ signals plus a whale move) pings
+//      instantly; the rest in one 18:00 digest; same token muted 24h
+//      after its first alert.
+//   5. survive — log alerts + outcomes to SQLite; weekly, drop signals
+//      under a 30% hit rate; missing feed means skipping that source,
+//      never alerting on partial data.
 //
 // The formula is judged by a quantitative researcher on whether a desk
 // could put it into daily production with the least rework, so it is
@@ -35,6 +53,9 @@ const outPath = join(outDir, "entry.txt");
 // The competition's gate: UTF-8 text of 1 to 600 characters.
 const GATE = { min: 1, max: 600 } as const;
 
+// Assembly: five numbered steps in fixed order (pull, score, rank,
+// alert, survive), joined with single spaces; each step is one
+// self-contained sentence block.
 function buildFormula(): string {
   const pull =
     "07:00 UTC daily: 1) Pull SOL price and funding (Binance API), volume " +
@@ -53,6 +74,12 @@ function buildFormula(): string {
   return [pull, score, rank, alert, survive].join(" ");
 }
 
+// Robustness gate: the formula must be non-empty, inside the 1-600
+// char gate, keep all five numbered steps in order (the runnable loop
+// the judge scores), and keep its load-bearing figures — the 07:00 UTC
+// schedule, the 2+ threshold rule, the CRITICAL alert rule, and the
+// never-alert-on-partial-data rule. Any edit that drops one fails
+// loudly instead of shipping a weakened formula.
 function validate(text: string): string {
   const chars = [...text];
   if (chars.length < GATE.min || chars.length > GATE.max) {
@@ -64,9 +91,28 @@ function validate(text: string): string {
   for (const step of ["1)", "2)", "3)", "4)", "5)"]) {
     if (!text.includes(step)) throw new Error(`entry lost step ${step}`);
   }
+  // Steps must appear in order 1..5, not just be present.
+  const order = ["1)", "2)", "3)", "4)", "5)"].map((s) => text.indexOf(s));
+  for (let i = 1; i < order.length; i++) {
+    if (order[i] <= order[i - 1]) {
+      throw new Error("entry steps are out of order");
+    }
+  }
+  // The four load-bearing rules/figures of the loop.
+  for (const phrase of ["07:00 UTC", "2+", "CRITICAL", "never alert on partial data"]) {
+    if (!text.includes(phrase)) {
+      throw new Error(`entry lost required phrase ${JSON.stringify(phrase)}`);
+    }
+  }
+  // Single paragraph: no embedded newline or carriage return.
+  if (text.includes("\n") || text.includes("\r")) {
+    throw new Error("entry must be a single paragraph");
+  }
   return text;
 }
 
+// Build, validate, then write and read back to prove the file on disk
+// is byte-identical to the validated entry.
 const entry = validate(buildFormula());
 mkdirSync(outDir, { recursive: true });
 writeFileSync(outPath, entry, "utf8");
